@@ -47,6 +47,15 @@ Cada API guarda su base en `/data` dentro de su contenedor, y ahí se monta su p
 
 ## Capturas
 
-![Contenedores corriendo](![captura dockercompose](image.png))
-![Pruebas de endpoints](![endpoints](image-1.png))
-![Persistencia tras reiniciar](![dockerdown](image-2.png)) (![dockerup](image-3.png))
+**Contenedores corriendo**
+
+![docker compose](image.png)
+
+**Pruebas de endpoints**
+
+![endpoints](image-1.png)
+
+**Persistencia tras reiniciar**
+
+![docker compose down](image-2.png)
+![docker compose up](image-3.png)
