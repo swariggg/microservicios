@@ -13,11 +13,10 @@ public class Main {
         sql("CREATE TABLE IF NOT EXISTS logins (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, valid INTEGER, date TEXT DEFAULT CURRENT_TIMESTAMP)");
         sql("INSERT OR IGNORE INTO credentials VALUES ('admin', 'admin123'), ('ana', 'ana123')");
 
-        // Sin executor atiende una peticion a la vez, asi no hay choques con la conexion
         HttpServer server = HttpServer.create(new InetSocketAddress(8001), 0);
         server.createContext("/health", ex -> send(ex, 200, "{\"status\":\"ok\"}"));
         server.createContext("/login", Main::login);
-        // SQLite arma el JSON del historial de logins
+
         server.createContext("/logins", ex -> send(ex, 200, sql("SELECT json_group_array(json_object('id', id, 'username', username, 'valid', valid, 'date', date)) FROM logins")));
         server.start();
     }
