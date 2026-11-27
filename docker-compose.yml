@@ -1,33 +1,23 @@
 services:
-user-api:
-    build: ./user-api
-    ports:
-      - "8000:8000"
-    environment:
-      - DB_PATH=/data/users.db
-    depends_on:
-      - db
-product-api:
-    build: ./product-api
-    ports:
-      - "8003:8003"
-    environment:
-      - DB_PATH=/data/products.db
-    depends_on:
-      - db
-order-api:
-    build: ./order-api
-    ports:
-      - "8002:8002"
-    environment:
-      - DB_PATH=/data/orders.db
-    depends_on:
-      - db
-auth-api:
+  users-api:
+    build: ./users-api
+    ports: ["8000:8000"]
+    volumes: [users-data:/data]
+  auth-api:
     build: ./auth-api
-    ports:
-      - "8001:8001"
-    environment:
-      - DB_PATH=/data/auth.db
-    depends_on:
-      - db
+    ports: ["8001:8001"]
+    volumes: [auth-data:/data]
+  orders-api:
+    build: ./orders-api
+    ports: ["8002:8002"]
+    volumes: [orders-data:/data]
+  products-api:
+    build: ./products-api
+    ports: ["8003:8003"]
+    volumes: [products-data:/data]
+
+volumes:
+  users-data:
+  auth-data:
+  orders-data:
+  products-data:

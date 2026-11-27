@@ -1,74 +1,48 @@
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.*;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.sql.*;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.regex.*;
 
 public class Main {
     static Connection db;
 
     public static void main(String[] args) throws Exception {
         db = DriverManager.getConnection("jdbc:sqlite:" + System.getenv().getOrDefault("DB_PATH", "auth.db"));
-        Statement st = db.createStatement();
-        st.execute("CREATE TABLE IF NOT EXISTS credentials (username TEXT PRIMARY KEY, password TEXT)");
-        st.execute("CREATE TABLE IF NOT EXISTS logins (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, valid INTEGER, date TEXT DEFAULT CURRENT_TIMESTAMP)");
-        st.execute("INSERT OR IGNORE INTO credentials VALUES ('admin', 'admin123'), ('ana', 'ana123')");
+        sql("CREATE TABLE IF NOT EXISTS credentials (username TEXT PRIMARY KEY, password TEXT)");
+        sql("CREATE TABLE IF NOT EXISTS logins (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, valid INTEGER, date TEXT DEFAULT CURRENT_TIMESTAMP)");
+        sql("INSERT OR IGNORE INTO credentials VALUES ('admin', 'admin123'), ('ana', 'ana123')");
 
-        // Sin executor, HttpServer atiende de una peticion a la vez: no hay choques con la conexion
+        // Sin executor atiende una peticion a la vez, asi no hay choques con la conexion
         HttpServer server = HttpServer.create(new InetSocketAddress(8001), 0);
         server.createContext("/health", ex -> send(ex, 200, "{\"status\":\"ok\"}"));
         server.createContext("/login", Main::login);
-        server.createContext("/logins", Main::logins);
+        // SQLite arma el JSON del historial de logins
+        server.createContext("/logins", ex -> send(ex, 200, sql("SELECT json_group_array(json_object('id', id, 'username', username, 'valid', valid, 'date', date)) FROM logins")));
         server.start();
-        System.out.println("Auth API en http://localhost:8001");
     }
 
     static void login(HttpExchange ex) throws IOException {
-        if (!ex.getRequestMethod().equals("POST")) {
-            send(ex, 405, "{\"error\":\"Usa POST\"}");
-            return;
-        }
-        String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        String user = field(body, "username");
-        String pass = field(body, "password");
+        String body = new String(ex.getRequestBody().readAllBytes());
+        String user = field(body, "username"), pass = field(body, "password");
         if (user == null || pass == null) {
             send(ex, 400, "{\"error\":\"Faltan username o password\"}");
             return;
         }
-        try {
-            PreparedStatement q = db.prepareStatement("SELECT 1 FROM credentials WHERE username = ? AND password = ?");
-            q.setString(1, user);
-            q.setString(2, pass);
-            boolean valid = q.executeQuery().next();
-
-            PreparedStatement log = db.prepareStatement("INSERT INTO logins (username, valid) VALUES (?, ?)");
-            log.setString(1, user);
-            log.setBoolean(2, valid);
-            log.executeUpdate();
-
-            if (valid) send(ex, 200, "{\"valid\":true,\"message\":\"Credenciales validas\"}");
-            else send(ex, 401, "{\"valid\":false,\"message\":\"Credenciales invalidas\"}");
-        } catch (SQLException e) {
-            send(ex, 500, "{\"error\":\"Error de base de datos\"}");
-        }
+        boolean valid = sql("SELECT count(*) FROM credentials WHERE username = ? AND password = ?", user, pass).equals("1");
+        sql("INSERT INTO logins (username, valid) VALUES (?, ?)", user, valid ? "1" : "0");
+        send(ex, valid ? 200 : 401, "{\"valid\":" + valid + ",\"message\":\"Credenciales " + (valid ? "validas" : "invalidas") + "\"}");
     }
 
-    // Historial de intentos de login guardados en auth.db
-    static void logins(HttpExchange ex) throws IOException {
-        try {
-            ResultSet rs = db.createStatement().executeQuery("SELECT * FROM logins");
-            StringBuilder json = new StringBuilder("[");
-            while (rs.next()) {
-                if (json.length() > 1) json.append(",");
-                json.append(String.format("{\"id\":%d,\"username\":\"%s\",\"valid\":%b,\"date\":\"%s\"}",
-                        rs.getInt("id"), rs.getString("username").replace("\"", ""), rs.getBoolean("valid"), rs.getString("date")));
-            }
-            send(ex, 200, json.append("]").toString());
+    // Ejecuta una consulta y devuelve la primera columna de la primera fila (o null)
+    static String sql(String query, String... args) {
+        try (PreparedStatement ps = db.prepareStatement(query)) {
+            for (int i = 0; i < args.length; i++) ps.setString(i + 1, args[i]);
+            if (!ps.execute()) return null;
+            ResultSet rs = ps.getResultSet();
+            return rs.next() ? rs.getString(1) : null;
         } catch (SQLException e) {
-            send(ex, 500, "{\"error\":\"Error de base de datos\"}");
+            throw new RuntimeException(e); // el servidor corta la peticion y lo registra en el log
         }
     }
 
@@ -79,7 +53,7 @@ public class Main {
     }
 
     static void send(HttpExchange ex, int status, String json) throws IOException {
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = json.getBytes();
         ex.getResponseHeaders().set("Content-Type", "application/json");
         ex.sendResponseHeaders(status, bytes.length);
         ex.getResponseBody().write(bytes);
