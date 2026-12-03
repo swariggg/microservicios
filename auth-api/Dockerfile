@@ -13,4 +13,4 @@ VOLUME /data
 ENV DB_PATH=/data/auth.db
 EXPOSE 8001
 
-CMD ["java", "-Xmx128m", "-cp", "out:lib/*", "Main"]
+CMD ["java", "-Xmx256m", "-cp", "out:lib/*", "Main"]
