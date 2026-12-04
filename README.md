@@ -45,17 +45,51 @@ curl -X POST localhost:8003/products -H "Content-Type: application/json" -d '{"n
 
 Cada API guarda su base en `/data` dentro de su contenedor, y ahí se monta su propio volumen (`users-data`, `auth-data`, `orders-data`, `products-data`). Por eso los datos siguen después de `docker compose down` y `up`.
 
-## Capturas
+## Base de datos: SQLite en local, DynamoDB en AWS
 
-**Contenedores corriendo**
+Es el mismo código en los dos entornos. La base se elige con variables de entorno:
 
-![docker compose](image.png)
+| Variable | Valor | Efecto |
+|---|---|---|
+| `DB_TYPE` | vacío o `sqlite` (por defecto) | Usa SQLite en `DB_PATH` (`/data/*.db`) |
+| `DB_TYPE` | `dynamodb` | Usa la tabla `DYNAMODB_TABLE` |
+| `DYNAMODB_TABLE` | `users_table`, `auth_table`, `orders_table`, `products_table` | Tabla propia de cada servicio |
+| `DYNAMODB_ENDPOINT` | opcional | Solo para probar con DynamoDB Local; en AWS va vacía |
 
-**Pruebas de endpoints**
+En AWS no hay claves en el código ni en las variables: cada tarea usa su rol IAM, que solo permite acceder a su propia tabla. Las tablas tienen la clave de partición `id` (String), y los IDs son UUID en vez de enteros. En Auth, una sola tabla guarda las credenciales (`user#<nombre>`) y el historial de logins (`login#<uuid>`).
 
-![endpoints](image-1.png)
+## Arquitectura en AWS
 
-**Persistencia tras reiniciar**
+```
+Internet ──► Fargate (ECS, clúster "microservicios")
+              ├─ users-api    :8000 ──► users_table    (rol users-task-role)
+              ├─ auth-api     :8001 ──► auth_table     (rol auth-task-role)
+              ├─ orders-api   :8002 ──► orders_table   (rol orders-task-role)
+              └─ products-api :8003 ──► products_table (rol products-task-role)
+Imágenes: Amazon ECR (un repositorio por API) · Logs: CloudWatch (/ecs/<api>)
+```
 
-![docker compose down](image-2.png)
-![docker compose up](image-3.png)
+Cada API corre como un servicio Fargate independiente, con IP pública y un grupo de seguridad que abre los puertos 8000 a 8003.
+
+## Despliegue en AWS (región us-east-1)
+
+Se hizo desde AWS CloudShell, con el repositorio clonado.
+
+1. **ECR**: `aws ecr create-repository --repository-name <api>`, `docker login` con `aws ecr get-login-password`, y `docker build` + `docker push` de las cuatro imágenes (`users-api`, `auth-api`, `orders-api`, `products-api`).
+2. **DynamoDB**: cuatro tablas con clave de partición `id` (String), modo `PAY_PER_REQUEST`.
+3. **IAM**: el rol `ecsTaskExecutionRole` (descargar imágenes y escribir logs) y un rol de tarea por API, con permisos `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem` y `Scan` solo sobre su tabla.
+4. **CloudWatch**: grupos de logs `/ecs/<api>`.
+5. **ECS**: clúster `microservicios`, cuatro definiciones de tarea (Fargate, `awsvpc`) con las variables `DB_TYPE=dynamodb` y `DYNAMODB_TABLE`, y cuatro servicios con IP pública.
+
+Las tareas de Auth usan 1 GB de memoria (Java); las demás, 512 MB.
+
+## Validación
+
+- Los cuatro servicios corren en Fargate y responden en sus puertos.
+- El CRUD de las cuatro APIs funciona contra DynamoDB.
+- Los datos siguen después de reemplazar las tareas (`aws ecs update-service --force-new-deployment`), porque viven en DynamoDB.
+- Los logs se consultan en CloudWatch (`aws logs tail /ecs/<api>`).
+
+## Limpieza
+
+Al terminar se eliminan los servicios y el clúster de ECS, los repositorios de ECR, las tablas de DynamoDB, los roles IAM, los grupos de logs y el grupo de seguridad, para no generar costos.
